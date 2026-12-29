@@ -1,2 +1,2 @@
-"""DeCo public implementation."""
+"""Diversity metrics for generated anomaly images."""
 

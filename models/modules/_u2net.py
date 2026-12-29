@@ -1,6 +1,7 @@
 """U2NET and U2NETP from xuebinqin/U-2-Net (Apache-2.0).
 
-DeCo uses the UniScale copy with current PyTorch interpolation and sigmoid APIs.
+The decoder upsamples features with bilinear interpolation and applies
+sigmoid to the fused saliency map and each side output.
 """
 
 import torch

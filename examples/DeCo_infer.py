@@ -1,4 +1,4 @@
-"""DeCo inference: parse an experiment, load shared settings, run its model."""
+"""Zero-shot inference with a source A-LoRA and a target P-LoRA."""
 import argparse
 import json
 from pathlib import Path
@@ -19,7 +19,7 @@ def get_args_infer(argv=None):
     parser.add_argument("--source_product", required=True)
     parser.add_argument("--target_dataset", default="mvtec", choices=TARGET_DATASETS)
     parser.add_argument("--target_product", required=True)
-    # Experiment-specific paths are explicit in scripts/infer*.sh, as in SeaS.
+    # Each inference task pairs the target P-LoRA with the source A-LoRA.
     parser.add_argument("--product_lora_path", required=True)
     parser.add_argument("--anomaly_lora_path", required=True)
     parser.add_argument("--ref_data_dir", required=True, help="Prepared image/mask directory containing manifest.json")
@@ -38,17 +38,17 @@ def load_args(cfg, args):
     if args.source_dataset != "mvtec":
         raise ValueError("source_dataset must be mvtec")
     cfg_inf = cfg["inference"]
-    # datasets settings
+    # Image resolution and batch size.
     args.resolution = cfg_inf["datasets"]["resolution"]
     args.batch_size = cfg_inf["datasets"]["batch_size"]
-    # model settings
+    # SD3 sampler and Product Compatibility Correction.
     args.model_path = str(project_path(cfg_inf["models"]["pretrained_model_name_or_path"]))
     args.num_inference_steps = cfg_inf["models"]["num_inference_steps"]
     args.guidance_scale = cfg_inf["models"]["guidance_scale"]
     args.pcc_scale = cfg_inf["models"]["pcc_scale"]
     args.pcc_steps = cfg_inf["models"]["pcc_steps"]
     args.device = cfg_inf["device"]
-    # DeCo has two product roles; the source supplies anomalies, the target supplies normal appearance.
+    # Within a dataset, the reference and target must be different products.
     if (args.source_dataset, args.source_product) == (args.target_dataset, args.target_product):
         raise ValueError("Source and target must be different products within the same dataset")
     source = read_product_prompt(args.source_dataset, args.source_product)

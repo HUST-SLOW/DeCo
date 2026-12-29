@@ -1,4 +1,4 @@
-"""YAML and prompt readers used explicitly by the DeCo example entrypoints."""
+"""Load training and inference settings and product-specific prompts."""
 import json
 from pathlib import Path
 
@@ -52,7 +52,7 @@ def read_product_prompt(dataset, product):
 
 
 def read_anomaly_training_prompts(dataset, product):
-    """Use the original A trainer's words, which differ from inference in three products."""
+    """Use training_anomalies for A-LoRA when available, falling back to anomalies."""
     entry = read_product_prompt(dataset, product)
     return dict(entry.get("training_anomalies", entry["anomalies"]))
 

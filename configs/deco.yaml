@@ -1,5 +1,5 @@
-# SeaS-style ownership: scripts select paths/categories/steps;
-# examples load_args assigns these shared hyperparameters from YAML.
+# Shared hyperparameters for training and inference.
+# The shell scripts set paths, product categories and training steps.
 training:
   datasets:
     resolution: 1024
@@ -19,7 +19,7 @@ training:
       anomaly: 1
   models:
     pretrained_model_name_or_path: model_hub/stable-diffusion-3-medium-diffusers
-    rank: 64  # P-LoRA only; A trains a dense update with no rank setting.
+    rank: 64  # P-LoRA rank. A-LoRA learns a dense update.
     max_sequence_length: 77
   optimizer:
     learning_rate:

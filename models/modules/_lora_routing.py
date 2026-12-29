@@ -1,8 +1,7 @@
 """AP-Routing and QK-Routing in Dual-Routing Flow (DR-Flow) and inference.
 
-The released A-LoRA implementation optimizes a dense delta matrix. We retain
-that parameterization and its checkpoint keys. Its shape comes from the base
-projection; there are no rank or alpha settings for the anomaly update.
+A-LoRA learns a dense update with the same shape as the base projection
+weight. Only P-LoRA uses rank and alpha parameters.
 """
 
 import torch
@@ -26,9 +25,10 @@ def _validate_route(forward_type):
 def _route_text(x, anomaly_weight, product_weight):
     """AP-Routing for Text Token Split in DR-Flow.
 
-    In each CLIP or T5 block, position 2 uses A-LoRA, position 4 uses P-LoRA,
-    and all other positions use both (zero-based indexing). The adapter
-    projection records gradients only for input slices that are leaf tensors.
+    In each 77-token block, index 2 uses A-LoRA, index 4 uses P-LoRA, and
+    all other positions use both. These zero-based indices are fixed even
+    when the tokenizer splits a word into multiple tokens. The projection
+    records gradients only for input slices that are leaf tensors.
     """
     expected_length = 2 * TEXT_BLOCK_LENGTH
     if x.ndim != 3 or x.shape[1] != expected_length:
@@ -41,7 +41,7 @@ def _route_text(x, anomaly_weight, product_weight):
 
     def process_chunk(block):
         parts = torch.split(block, TEXT_SPLITS, dim=1)
-        # Keep the source's separate additions and their backward paths.
+        # Each shared token segment has its own A-LoRA + P-LoRA sum.
         weights = [
             anomaly_weight + product_weight,
             anomaly_weight,
@@ -104,7 +104,6 @@ class AnomalyProductLoRALinear(nn.Module):
     def get_merged_weight(self):
         return self.weight_anomaly + self.weight_product
 
-    # The legacy name remains available to callers loading old experiments.
     get_ziplora_weight = get_merged_weight
 
     def forward(self, x):
@@ -137,8 +136,8 @@ class AnomalyProductLoRALinear(nn.Module):
 class AnomalyProductLoRALinearInference(nn.Module):
     """DeCo inference projection with separate anomaly and product deltas.
 
-    ``scale`` is retained as checkpoint/API metadata. PCC strength belongs to
-    ``pipeline(..., pcc_scale=...)``; the released projection did not scale A/P.
+    The projection stores ``scale`` as metadata and applies each selected delta
+    at unit scale. The pipeline's ``pcc_scale`` controls PCC strength.
     In the optional anomaly-only route, image keys and values use the base
     projection alone.
     """

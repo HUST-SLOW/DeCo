@@ -1,8 +1,7 @@
 """Load and install DeCo's product/anomaly adapter weights.
 
-The public aliases at the end preserve the released training-script API.
-No alpha/rank rescaling is introduced: factorized product deltas are B @ A,
-and dense anomaly deltas use the original ``.lora.weight`` checkpoint keys.
+P-LoRA stores two low-rank factors whose product ``B @ A`` gives the projection
+update directly. A-LoRA stores a dense update under each ``.lora.weight`` key.
 """
 
 from pathlib import Path
@@ -82,9 +81,9 @@ def inject_lora_weights_into_transformer(
 ):
     """Dual-LoRA training setup (trainable A-LoRA and frozen P-LoRA).
 
-    The original implementation ignored ``delta_scale`` and ``use_zero_init``;
-    they remain accepted for script compatibility. A uses N(0, 0.01) initialization.
-    Traverse and replace each projection immediately, in the source's order.
+    Projections are replaced in ``model.named_modules()`` order. Each A-LoRA
+    update starts with Gaussian weights of mean 0 and standard deviation 0.01.
+    The initializer ignores ``delta_scale`` and ``use_zero_init``.
     """
     if isinstance(target_modules, str):
         target_modules = [target_modules]
@@ -156,6 +155,6 @@ def inject_lora_weights_into_transformer_for_inference(
     return model
 
 
-# Compatibility with the released scripts; new code can use semantic names.
+# Aliases for the training and inference route selectors.
 ziplora_set_forward_type = set_training_route
 ziplora_set_forward_type_inference = set_inference_route

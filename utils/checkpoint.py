@@ -1,4 +1,4 @@
-"""Resolve adapters and prepare training inputs/run records without loading torch."""
+"""Resolve adapter weights and record training settings and prompts."""
 import json
 from pathlib import Path
 
@@ -22,7 +22,7 @@ def resolve_lora(path):
 
 
 def validate_weight_identity(weight_path, dataset, product, prompt, anomalies=None):
-    """Legacy weights without a sidecar remain accepted; present metadata must match."""
+    """Check the dataset, product and prompts against prompt_map.json when present."""
     weight_path = Path(weight_path).resolve()
     directories = [weight_path.parent]
     if weight_path.parent.name == "checkpoint":

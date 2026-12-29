@@ -12,11 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""DeCo SD3 sampling with product-conditioned correction and latent blending.
-
-Adapted from the released DeCo pipeline. Its CLIP/T5 encoding and SD3 sampling
-interfaces are retained alongside the upstream license attribution above.
-"""
+"""SD3 sampling with Product Compatibility Correction (PCC) and latent blending."""
 
 import inspect
 import math
@@ -102,27 +98,10 @@ def retrieve_timesteps(
     **kwargs,
 ):
     r"""
-    Calls the scheduler's `set_timesteps` method and retrieves timesteps from the scheduler after the call. Handles
-    custom timesteps. Any kwargs will be supplied to `scheduler.set_timesteps`.
+    Set the denoising schedule and return its timesteps and step count.
 
-    Args:
-        scheduler (`SchedulerMixin`):
-            The scheduler to get timesteps from.
-        num_inference_steps (`int`):
-            The number of diffusion steps used when generating samples with a pre-trained model. If used, `timesteps`
-            must be `None`.
-        device (`str` or `torch.device`, *optional*):
-            The device to which the timesteps should be moved to. If `None`, the timesteps are not moved.
-        timesteps (`List[int]`, *optional*):
-            Custom timesteps used to override the timestep spacing strategy of the scheduler. If `timesteps` is passed,
-            `num_inference_steps` and `sigmas` must be `None`.
-        sigmas (`List[float]`, *optional*):
-            Custom sigmas used to override the timestep spacing strategy of the scheduler. If `sigmas` is passed,
-            `num_inference_steps` and `timesteps` must be `None`.
-
-    Returns:
-        `Tuple[torch.Tensor, int]`: A tuple where the first element is the timestep schedule from the scheduler and the
-        second element is the number of inference steps.
+    A custom sequence of either timesteps or sigmas overrides the step count.
+    The scheduler receives the requested device and any additional arguments.
     """
     if timesteps is not None and sigmas is not None:
         raise ValueError("Only one of `timesteps` or `sigmas` can be passed. Please choose one to set custom values")
@@ -164,28 +143,19 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
         vae ([`AutoencoderKL`]):
             Variational Auto-Encoder (VAE) Model to encode and decode images to and from latent representations.
         text_encoder ([`CLIPTextModelWithProjection`]):
-            [CLIP](https://huggingface.co/docs/transformers/model_doc/clip#transformers.CLIPTextModelWithProjection),
-            specifically the [clip-vit-large-patch14](https://huggingface.co/openai/clip-vit-large-patch14) variant,
-            with an additional added projection layer that is initialized with a diagonal matrix with the `hidden_size`
-            as its dimension.
+            First CLIP encoder for token and pooled embeddings
+            ([ViT-L/14](https://huggingface.co/openai/clip-vit-large-patch14)).
         text_encoder_2 ([`CLIPTextModelWithProjection`]):
-            [CLIP](https://huggingface.co/docs/transformers/model_doc/clip#transformers.CLIPTextModelWithProjection),
-            specifically the
-            [laion/CLIP-ViT-bigG-14-laion2B-39B-b160k](https://huggingface.co/laion/CLIP-ViT-bigG-14-laion2B-39B-b160k)
-            variant.
+            Second CLIP encoder for token and pooled embeddings
+            ([ViT-bigG/14](https://huggingface.co/laion/CLIP-ViT-bigG-14-laion2B-39B-b160k)).
         text_encoder_3 ([`T5EncoderModel`]):
-            Frozen text-encoder. Stable Diffusion 3 uses
-            [T5](https://huggingface.co/docs/transformers/model_doc/t5#transformers.T5EncoderModel), specifically the
-            [t5-v1_1-xxl](https://huggingface.co/google/t5-v1_1-xxl) variant.
+            [T5-XXL](https://huggingface.co/google/t5-v1_1-xxl) encoder for the second 77-token block.
         tokenizer (`CLIPTokenizer`):
-            Tokenizer of class
-            [CLIPTokenizer](https://huggingface.co/docs/transformers/v4.21.0/en/model_doc/clip#transformers.CLIPTokenizer).
+            Tokenizer for the first CLIP encoder.
         tokenizer_2 (`CLIPTokenizer`):
-            Second Tokenizer of class
-            [CLIPTokenizer](https://huggingface.co/docs/transformers/v4.21.0/en/model_doc/clip#transformers.CLIPTokenizer).
+            Tokenizer for the second CLIP encoder.
         tokenizer_3 (`T5TokenizerFast`):
-            Tokenizer of class
-            [T5Tokenizer](https://huggingface.co/docs/transformers/model_doc/t5#transformers.T5Tokenizer).
+            Tokenizer for the T5 encoder.
         image_encoder (`SiglipVisionModel`, *optional*):
             Pre-trained Vision Model for IP Adapter.
         feature_extractor (`SiglipImageProcessor`, *optional*):
@@ -289,7 +259,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
 
         _, seq_len, _ = prompt_embeds.shape
 
-        # duplicate text embeddings and attention mask for each generation per prompt, using mps friendly method
+        # Repeat the T5 embeddings for each image in the prompt batch.
         prompt_embeds = prompt_embeds.repeat(1, num_images_per_prompt, 1)
         prompt_embeds = prompt_embeds.view(batch_size * num_images_per_prompt, seq_len, -1)
 
@@ -341,7 +311,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
         prompt_embeds = prompt_embeds.to(dtype=self.text_encoder.dtype, device=device)
 
         _, seq_len, _ = prompt_embeds.shape
-        # duplicate text embeddings for each generation per prompt, using mps friendly method
+        # Repeat the CLIP token and pooled embeddings for each requested image.
         prompt_embeds = prompt_embeds.repeat(1, num_images_per_prompt, 1)
         prompt_embeds = prompt_embeds.view(batch_size * num_images_per_prompt, seq_len, -1)
 
@@ -372,59 +342,39 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
         r"""
         Encode the CLIP and T5 token blocks used by AP-Routing.
 
+        The two CLIP encoders share ``prompt`` unless ``prompt_2`` overrides the
+        second encoder. T5 uses ``prompt_3`` or falls back to ``prompt``. CLIP token
+        features are concatenated across channels, padded to the T5 width, and
+        followed by the T5 tokens. Pooled features come from the CLIP encoders.
+
+        With guidance enabled, the second set of embeddings comes from
+        ``negative_prompt`` (an empty string by default). ``negative_prompt_2``
+        and ``negative_prompt_3`` override it for the second CLIP encoder and T5.
+        The sampler calls this method separately for the product and empty prompts.
+
         Args:
-            prompt (`str` or `List[str]`, *optional*):
-                prompt to be encoded
-            prompt_2 (`str` or `List[str]`, *optional*):
-                The prompt or prompts to be sent to the `tokenizer_2` and `text_encoder_2`. If not defined, `prompt` is
-                used in all text-encoders
-            prompt_3 (`str` or `List[str]`, *optional*):
-                The prompt or prompts to be sent to the `tokenizer_3` and `text_encoder_3`. If not defined, `prompt` is
-                used in all text-encoders
-            device: (`torch.device`):
-                torch device
-            num_images_per_prompt (`int`):
-                number of images that should be generated per prompt
-            do_classifier_free_guidance (`bool`):
-                whether to use classifier free guidance or not
-            negative_prompt (`str` or `List[str]`, *optional*):
-                The prompt or prompts not to guide the image generation. If not defined, one has to pass
-                `negative_prompt_embeds` instead. Ignored when not using guidance (i.e., ignored if `guidance_scale` is
-                less than `1`).
-            negative_prompt_2 (`str` or `List[str]`, *optional*):
-                The prompt or prompts not to guide the image generation to be sent to `tokenizer_2` and
-                `text_encoder_2`. If not defined, `negative_prompt` is used in all the text-encoders.
-            negative_prompt_3 (`str` or `List[str]`, *optional*):
-                The prompt or prompts not to guide the image generation to be sent to `tokenizer_3` and
-                `text_encoder_3`. If not defined, `negative_prompt` is used in all the text-encoders.
-            prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt weighting. If not
-                provided, text embeddings will be generated from `prompt` input argument.
-            negative_prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated negative text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt
-                weighting. If not provided, negative_prompt_embeds will be generated from `negative_prompt` input
-                argument.
-            pooled_prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated pooled text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt weighting.
-                If not provided, pooled text embeddings will be generated from `prompt` input argument.
-            negative_pooled_prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated negative pooled text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt
-                weighting. If not provided, pooled negative_prompt_embeds will be generated from `negative_prompt`
-                input argument.
-            clip_skip (`int`, *optional*):
-                Number of layers to be skipped from CLIP while computing the prompt embeddings. A value of 1 means that
-                the output of the pre-final layer will be used for computing the prompt embeddings.
-            lora_scale (`float`, *optional*):
-                A lora scale that will be applied to all LoRA layers of the text encoder if LoRA layers are loaded.
+            prompt, prompt_2, prompt_3: Text for the first CLIP, second CLIP and T5 encoders.
+            device: Device for the embeddings. Defaults to the pipeline execution device.
+            num_images_per_prompt: Number of images per text prompt.
+            do_classifier_free_guidance: Whether to encode the second set of prompts.
+            negative_prompt, negative_prompt_2, negative_prompt_3: Text for the second set.
+            prompt_embeds, pooled_prompt_embeds: Optional token and pooled embeddings.
+            negative_prompt_embeds, negative_pooled_prompt_embeds: Optional embeddings
+                for the second set.
+            clip_skip: Select CLIP hidden state ``-(clip_skip + 2)`` for the main prompt.
+                The default uses the penultimate state.
+            max_sequence_length: T5 sequence length. AP-Routing uses 77 tokens.
+            lora_scale: Optional scale for LoRA layers in the CLIP text encoders.
+
+        Returns:
+            Main and secondary token embeddings, then the corresponding pooled embeddings.
         """
         device = device or self._execution_device
 
-        # set lora scale so that monkey patched LoRA
-        # function of text encoder can correctly access it
+        # Apply the requested LoRA scale while encoding the text.
         if lora_scale is not None and isinstance(self, SD3LoraLoaderMixin):
             self._lora_scale = lora_scale
 
-            # dynamically adjust the LoRA scale
             if self.text_encoder is not None and USE_PEFT_BACKEND:
                 scale_lora_layers(self.text_encoder, lora_scale)
             if self.text_encoder_2 is not None and USE_PEFT_BACKEND:
@@ -534,12 +484,12 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
 
         if self.text_encoder is not None:
             if isinstance(self, SD3LoraLoaderMixin) and USE_PEFT_BACKEND:
-                # Retrieve the original scale by scaling back the LoRA layers
+                # Restore the first CLIP encoder's LoRA scale.
                 unscale_lora_layers(self.text_encoder, lora_scale)
 
         if self.text_encoder_2 is not None:
             if isinstance(self, SD3LoraLoaderMixin) and USE_PEFT_BACKEND:
-                # Retrieve the original scale by scaling back the LoRA layers
+                # Restore the second CLIP encoder's LoRA scale.
                 unscale_lora_layers(self.text_encoder_2, lora_scale)
 
         return prompt_embeds, negative_prompt_embeds, pooled_prompt_embeds, negative_pooled_prompt_embeds
@@ -683,9 +633,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
     def clip_skip(self):
         return self._clip_skip
 
-    # here `guidance_scale` is defined analog to the guidance weight `w` of equation (2)
-    # of the Imagen paper: https://huggingface.co/papers/2205.11487 . `guidance_scale = 1`
-    # corresponds to doing no classifier free guidance.
+    # A guidance scale of 1 or less disables both CFG and PCC.
     @property
     def do_classifier_free_guidance(self):
         return self._guidance_scale > 1
@@ -781,7 +729,12 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
 
     @staticmethod
     def _prepare_reference_masks(ref_mask, batch_size, num_images_per_prompt, latents):
-        """Build the blended diffusion mask on the latent grid (1 = anomaly, 0 = normal product)."""
+        """Resize the conditioning mask to the latent grid for blended diffusion.
+
+        A value of 1 selects the generated latent. A value of 0 selects the
+        reference latent. Nearest-neighbor downsampling can miss small regions,
+        leaving every position on the reference branch.
+        """
         if isinstance(ref_mask, (torch.Tensor, np.ndarray)) and ref_mask.ndim == 2:
             ref_mask = [ref_mask]
         if len(ref_mask) not in {1, batch_size, latents.shape[0]}:
@@ -857,123 +810,62 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
         r"""
         Sample with Dual-Routing Flow (DR-Flow) and optional Product Compatibility Correction (PCC).
 
-        ``pcc_scale`` controls the product-conditioned correction, applied in
-        the final ``pcc_steps`` scheduler steps after classifier-free guidance.
-        The defaults reproduce the released last-four-step, scale-2 behavior.
-        ``pcc_steps=0`` disables PCC; guidance_scale <= 1 also skips PCC.
-        ``ref_sample`` and ``ref_mask`` must be provided together for blending.
-        ``negative_prompt`` supplies the normal-product prompt used by PCC.
-        The legacy ``negative_prompt2*`` arguments are retained for API
-        compatibility; their anomaly-only correction branch was inactive.
+        DR-Flow uses the hybrid prompt and an empty prompt for classifier-free
+        guidance (CFG). PCC uses the target product prompt with P-LoRA alone.
+        The sampler applies PCC after CFG during the final ``pcc_steps`` steps.
+        Setting ``pcc_steps=0`` or ``guidance_scale <= 1`` disables PCC.
 
         Args:
-            prompt (`str` or `List[str]`, *optional*):
-                Hybrid Text Prompt combining the source anomaly and target product, e.g. "a cut on cable".
-                Supply `prompt_embeds` when passing text embeddings directly.
-            prompt_2 (`str` or `List[str]`, *optional*):
-                The prompt or prompts to be sent to `tokenizer_2` and `text_encoder_2`. If not defined, `prompt` is
-                will be used instead
-            prompt_3 (`str` or `List[str]`, *optional*):
-                The prompt or prompts to be sent to `tokenizer_3` and `text_encoder_3`. If not defined, `prompt` is
-                will be used instead
-            height (`int`, *optional*, defaults to self.unet.config.sample_size * self.vae_scale_factor):
-                The height in pixels of the generated image. This is set to 1024 by default for the best results.
-            width (`int`, *optional*, defaults to self.unet.config.sample_size * self.vae_scale_factor):
-                The width in pixels of the generated image. This is set to 1024 by default for the best results.
-            num_inference_steps (`int`, *optional*, defaults to 50):
-                The number of denoising steps. More denoising steps usually lead to a higher quality image at the
-                expense of slower inference.
-            sigmas (`List[float]`, *optional*):
-                Custom sigmas to use for the denoising process with schedulers which support a `sigmas` argument in
-                their `set_timesteps` method. If not defined, the default behavior when `num_inference_steps` is passed
-                will be used.
-            guidance_scale (`float`, *optional*, defaults to 7.0):
-                Guidance scale as defined in [Classifier-Free Diffusion
-                Guidance](https://huggingface.co/papers/2207.12598). `guidance_scale` is defined as `w` of equation 2.
-                of [Imagen Paper](https://huggingface.co/papers/2205.11487). Guidance scale is enabled by setting
-                `guidance_scale > 1`. Higher guidance scale encourages to generate images that are closely linked to
-                the text `prompt`, usually at the expense of lower image quality.
-            negative_prompt (`str` or `List[str]`, *optional*):
-                Normal target-product prompt for the P-LoRA pass in PCC, e.g. "a cable".
-            negative_prompt_2 (`str` or `List[str]`, *optional*):
-                The prompt or prompts not to guide the image generation to be sent to `tokenizer_2` and
-                `text_encoder_2`. If not defined, `negative_prompt` is used instead
-            negative_prompt_3 (`str` or `List[str]`, *optional*):
-                The prompt or prompts not to guide the image generation to be sent to `tokenizer_3` and
-                `text_encoder_3`. If not defined, `negative_prompt` is used instead
-            num_images_per_prompt (`int`, *optional*, defaults to 1):
-                The number of images to generate per prompt.
-            generator (`torch.Generator` or `List[torch.Generator]`, *optional*):
-                One or a list of [torch generator(s)](https://pytorch.org/docs/stable/generated/torch.Generator.html)
-                to make generation deterministic.
-            latents (`torch.FloatTensor`, *optional*):
-                Pre-generated noisy latents, sampled from a Gaussian distribution, to be used as inputs for image
-                generation. Can be used to tweak the same generation with different prompts. If not provided, a latents
-                tensor will be generated by sampling using the supplied random `generator`.
-            prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt weighting. If not
-                provided, text embeddings will be generated from `prompt` input argument.
-            negative_prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated negative text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt
-                weighting. If not provided, negative_prompt_embeds will be generated from `negative_prompt` input
-                argument.
-            pooled_prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated pooled text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt weighting.
-                If not provided, pooled text embeddings will be generated from `prompt` input argument.
-            negative_pooled_prompt_embeds (`torch.FloatTensor`, *optional*):
-                Pre-generated negative pooled text embeddings. Can be used to easily tweak text inputs, *e.g.* prompt
-                weighting. If not provided, pooled negative_prompt_embeds will be generated from `negative_prompt`
-                input argument.
-            ip_adapter_image (`PipelineImageInput`, *optional*):
-                Optional image input to work with IP Adapters.
-            ip_adapter_image_embeds (`torch.Tensor`, *optional*):
-                Pre-generated image embeddings for IP-Adapter. Should be a tensor of shape `(batch_size, num_images,
-                emb_dim)`. It should contain the negative image embedding if `do_classifier_free_guidance` is set to
-                `True`. If not provided, embeddings are computed from the `ip_adapter_image` input argument.
-            output_type (`str`, *optional*, defaults to `"pil"`):
-                The output format of the generate image. Choose between
-                [PIL](https://pillow.readthedocs.io/en/stable/): `PIL.Image.Image` or `np.array`.
-            return_dict (`bool`, *optional*, defaults to `True`):
-                Whether or not to return a [`~pipelines.stable_diffusion_3.StableDiffusion3PipelineOutput`] instead of
-                a plain tuple.
-            joint_attention_kwargs (`dict`, *optional*):
-                A kwargs dictionary that if specified is passed along to the `AttentionProcessor` as defined under
-                `self.processor` in
-                [diffusers.models.attention_processor](https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/attention_processor.py).
-            callback_on_step_end (`Callable`, *optional*):
-                A function that calls at the end of each denoising steps during the inference. The function is called
-                with the following arguments: `callback_on_step_end(self: DiffusionPipeline, step: int, timestep: int,
-                callback_kwargs: Dict)`. `callback_kwargs` will include a list of all tensors as specified by
-                `callback_on_step_end_tensor_inputs`.
-            callback_on_step_end_tensor_inputs (`List`, *optional*):
-                The list of tensor inputs for the `callback_on_step_end` function. The tensors specified in the list
-                will be passed as `callback_kwargs` argument. You will only be able to include variables listed in the
-                `._callback_tensor_inputs` attribute of your pipeline class.
-            max_sequence_length (`int` defaults to 77): T5 sequence length; DeCo routing requires 77.
-            skip_guidance_layers (`List[int]`, *optional*):
-                A list of integers that specify layers to skip during guidance. If not provided, all layers will be
-                used for guidance. If provided, the guidance will only be applied to the layers specified in the list.
-                Recommended value by StabiltyAI for Stable Diffusion 3.5 Medium is [7, 8, 9].
-            skip_layer_guidance_scale (`int`, *optional*): The scale of the guidance for the layers specified in
-                `skip_guidance_layers`. The guidance will be applied to the layers specified in `skip_guidance_layers`
-                with a scale of `skip_layer_guidance_scale`. The guidance will be applied to the rest of the layers
-                with a scale of `1`.
-            skip_layer_guidance_stop (`int`, *optional*): The step at which the guidance for the layers specified in
-                `skip_guidance_layers` will stop. The guidance will be applied to the layers specified in
-                `skip_guidance_layers` until the fraction specified in `skip_layer_guidance_stop`. Recommended value by
-                StabiltyAI for Stable Diffusion 3.5 Medium is 0.2.
-            skip_layer_guidance_start (`int`, *optional*): The step at which the guidance for the layers specified in
-                `skip_guidance_layers` will start. The guidance will be applied to the layers specified in
-                `skip_guidance_layers` from the fraction specified in `skip_layer_guidance_start`. Recommended value by
-                StabiltyAI for Stable Diffusion 3.5 Medium is 0.01.
-            mu (`float`, *optional*): `mu` value used for `dynamic_shifting`.
+            prompt, prompt_2, prompt_3: Hybrid text for the first CLIP, second CLIP and
+                T5 encoders. The latter two default to ``prompt``, e.g. "a cut on cable".
+            height, width: Output size in pixels. Each defaults to the transformer's
+                sample size times the VAE scale factor.
+            num_inference_steps: Number of denoising steps. Direct calls default to 28 steps.
+            sigmas: Optional noise schedule for schedulers that support custom sigmas.
+            guidance_scale: CFG strength. Direct calls default to 7.0.
+            negative_prompt: Normal target-product prompt for PCC, e.g. "a cable".
+            negative_prompt_2, negative_prompt_3: Product text for the second CLIP
+                encoder and T5. Both default to ``negative_prompt``.
+            negative_prompt2, negative_prompt2_2, negative_prompt2_3: Unused by the sampler.
+            num_images_per_prompt: Number of images per prompt. Defaults to one.
+            generator: One generator or one per image for the initial diffusion noise.
+                The VAE uses the global PyTorch RNG to sample the reference latent.
+            latents: Optional initial noise tensor in place of a draw from ``generator``.
+            prompt_embeds, pooled_prompt_embeds: Precomputed hybrid text embeddings.
+            negative_prompt_embeds, negative_pooled_prompt_embeds: Precomputed
+                product embeddings for PCC.
+            ip_adapter_image: Optional conditioning image for IP-Adapter.
+            ip_adapter_image_embeds: Precomputed IP-Adapter embeddings. With CFG, put
+                negative embeddings in the first half and positive ones in the second.
+            output_type: Image format, e.g. ``"pil"`` (default) or ``"np"``. Use
+                ``"latent"`` to return the latents before VAE decoding.
+            return_dict: Return a StableDiffusion3PipelineOutput by default, or a
+                one-element tuple when set to False.
+            joint_attention_kwargs: Additional arguments for the attention processor.
+            clip_skip: Number of additional CLIP layers to skip from the penultimate state.
+            callback_on_step_end: Called with the pipeline, step index, timestep and
+                requested tensors after each step. Return a mapping of updated tensors.
+            callback_on_step_end_tensor_inputs: Subset of ``latents``, ``prompt_embeds``
+                and ``pooled_prompt_embeds`` to pass to the callback.
+            max_sequence_length: T5 sequence length. AP-Routing requires 77 tokens.
+            skip_guidance_layers: Transformer layers to skip in an optional extra CFG
+                pass. The default of None disables this pass.
+            skip_layer_guidance_scale: Weight of the skip-layer correction (default 2.8).
+            skip_layer_guidance_start, skip_layer_guidance_stop: Fractional bounds
+                for the extra pass (defaults 0.01 and 0.2).
+            mu: Optional shift for schedulers with dynamic timestep shifting.
+            ref_sample: Normal target images of shape [batch, 3, height, width]
+                in the range [-1, 1]. Supply together with ``ref_mask`` for blending.
+            ref_mask: Grayscale conditioning masks. Blending keeps the generated
+                latent inside each mask and the reference latent outside it.
+            pcc_scale: Scale of the guided velocity relative to the product-only
+                velocity (default 2.0).
+            pcc_steps: Number of final steps with PCC (default 4).
 
         Examples:
 
         Returns:
-            [`~pipelines.stable_diffusion_3.StableDiffusion3PipelineOutput`] or `tuple`:
-            [`~pipelines.stable_diffusion_3.StableDiffusion3PipelineOutput`] if `return_dict` is True, otherwise a
-            `tuple`. When returning a tuple, the first element is a list with the generated images.
+            The generated images or latents wrapped according to ``return_dict``.
         """
 
         height = height or self.default_sample_size * self.vae_scale_factor
@@ -991,7 +883,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
         if isinstance(callback_on_step_end, (PipelineCallback, MultiPipelineCallbacks)):
             callback_on_step_end_tensor_inputs = callback_on_step_end.tensor_inputs
 
-        # 1. Check inputs. Raise error if not correct
+        # 1. Validate the image dimensions, prompts and callback inputs.
         self.check_inputs(
             prompt,
             prompt_2,
@@ -1015,7 +907,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
         self._joint_attention_kwargs = joint_attention_kwargs
         self._interrupt = False
 
-        # 2. Define call parameters
+        # 2. Determine the prompt batch size.
         if prompt is not None and isinstance(prompt, str):
             batch_size = 1
         elif prompt is not None and isinstance(prompt, list):
@@ -1028,6 +920,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
         lora_scale = (
             self.joint_attention_kwargs.get("scale", None) if self.joint_attention_kwargs is not None else None
         )
+        # 3. Encode the hybrid prompt with the product prompt for PCC.
         (
             prompt_embeds,
             negative_prompt_embeds,
@@ -1052,6 +945,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
             lora_scale=lora_scale,
         )
 
+        # CFG uses the empty prompt for the unconditional prediction.
         (
             sampling_prompt_embeds,
             unconditional_prompt_embeds,
@@ -1087,7 +981,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
                 [unconditional_pooled_prompt_embeds, sampling_pooled_prompt_embeds], dim=0,
             )
 
-        # 4. Prepare latent variables
+        # 4. Sample the initial diffusion noise or use the supplied latents.
         num_channels_latents = self.transformer.config.in_channels
         latents = self.prepare_latents(
             batch_size * num_images_per_prompt,
@@ -1100,7 +994,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
             latents,
         )
 
-        # 5. Prepare timesteps
+        # 5. Set the sampling schedule and noise levels.
         scheduler_kwargs = {}
         if self.scheduler.config.get("use_dynamic_shifting", None) and mu is None:
             latent_height, latent_width = latents.shape[-2:]
@@ -1142,8 +1036,8 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
                 ref_sample = ref_sample.repeat(latents.shape[0], 1, 1, 1)
             elif ref_sample.shape[0] == batch_size:
                 ref_sample = ref_sample.repeat_interleave(num_images_per_prompt, dim=0)
-            # Preserve the original global-RNG posterior sample. Per-image
-            # generators still control the initial diffusion noise above.
+            # The VAE samples the reference latent using the global RNG.
+            # Per-image generators control the initial diffusion noise.
             ref_latents = self.vae.encode(ref_sample).latent_dist.sample()
             ref_latents = (ref_latents - vae_config_shift_factor) * vae_config_scaling_factor
             ref_latents = ref_latents.to(device=latents.device, dtype=latents.dtype)
@@ -1152,7 +1046,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
                 ref_latents, noise_timestep.reshape(1), noise
             )
 
-        # 6. Prepare image embeddings
+        # 6. Prepare optional IP-Adapter embeddings, PCC prompts and blending masks.
         if (ip_adapter_image is not None and self.is_ip_adapter_active) or ip_adapter_image_embeds is not None:
             ip_adapter_image_embeds = self.prepare_ip_adapter_image_embeds(
                 ip_adapter_image,
@@ -1260,7 +1154,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
                         latents = (1 - stacked_masks) * ref_latents + stacked_masks * latents 
                 if latents.dtype != latents_dtype:
                     if torch.backends.mps.is_available():
-                        # some platforms (eg. apple mps) misbehave due to a pytorch bug: https://github.com/pytorch/pytorch/pull/99272
+                        # Restore the input dtype after an MPS scheduler step (pytorch/pytorch#99272).
                         latents = latents.to(latents_dtype)
 
                 if callback_on_step_end is not None:
@@ -1293,7 +1187,7 @@ class DeCoPipeline(DiffusionPipeline, SD3LoraLoaderMixin, FromSingleFileMixin, S
             image = self.vae.decode(latents, return_dict=False)[0]
             image = self.image_processor.postprocess(image, output_type=output_type)
 
-        # Offload all models
+        # Release models managed by offload hooks.
         self.maybe_free_model_hooks()
 
         if not return_dict:

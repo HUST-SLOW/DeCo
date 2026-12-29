@@ -28,7 +28,7 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 
 
 def image_files(directory):
-    """Return deterministic image paths without assuming numbered filenames."""
+    """Sort numeric stems by value, followed by other filenames in case-insensitive order."""
     directory = Path(directory)
     if not directory.is_dir():
         raise ValueError(f"Image directory does not exist: {directory}")

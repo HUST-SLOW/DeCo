@@ -1,7 +1,8 @@
 """Prepare UNet training triplets from DeCo inference or merged PNG folders.
 
-Pool MVTec anomaly sources for each target, excluding same-name sources.
-For already merged data, match image, mask and ori_image by filename.
+With inference manifests, pool MVTec sources except those sharing the
+target product's name. With --merged, match image, mask and ori_image
+by filename. Merged folders lack the source labels needed for filtering.
 Draw up to 1,000 triplets without replacement and number them in draw order.
 """
 
@@ -63,7 +64,7 @@ def merged_names(directory):
 
 
 def merged_plan(directory, destination, dataset, names):
-    """Build the usual export plan without inventing labels absent from legacy folders."""
+    """Plan an export from merged triplets with source_product and anomaly set to None."""
     identity = {'source_dataset': 'mvtec', 'source_product': None}
     validated = []
     for name in names:
@@ -170,11 +171,11 @@ def prepare_unet_dataset(args):
             plan = target_plan(task, args.dataset)
             if source_fingerprints(directories) != task['fingerprints']:
                 raise ValueError('Input manifests changed while preparing export for ' + task['product'])
-        # Independent draws keep each product reproducible when exporting a subset.
+        # Derive an independent random stream from the seed and product name.
         key = f"{seed}\0{task['product']}".encode('utf-8')
         rng = random.Random(int.from_bytes(hashlib.sha256(key).digest(), 'big'))
-        # Preserve draw order even below the limit so the LPIPS prefix is random.
-        # Each validated record holds the generated image, mask and original together.
+        # Draw complete triplets without replacement. Export IDs follow the draw
+        # order even when every candidate fits within the sample limit.
         plan['validated'] = rng.sample(plan['validated'], task['samples'])
         write_export_plan(plan)
         print('{}: {}/{} triplets copied'.format(task['product'], task['samples'], task['input_samples']), flush=True)

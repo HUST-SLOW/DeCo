@@ -35,7 +35,7 @@ Institution: School of Electronic Information and Communications, Huazhong Unive
 
 ## 👇 Abstract <a href='#all_catalogue'>[Back to Catalogue]</a>
 
-Industrial anomaly inspection is limited by the scarcity of real anomalous data. We introduce **DeCo**, a framework for zero-shot industrial anomaly generation that requires no real anomalous images of the target product. DeCo decouples anomaly structure from a reference product and recouples it with the normal appearance of a target product. **Dual-Routing Flow (DR-Flow)** combines AP-Routing for text tokens and QK-Routing for image features to bind anomaly structure to the abnormal token. **Product-Invariant Flow (PI-Flow)** constrains this token to avoid carrying the source product's appearance. During inference, the reference A-LoRA and target P-LoRA are combined, and **Product Compatibility Correction (PCC)** improves the compatibility between the transferred anomaly and the target product. This release covers anomaly transfer within MVTec AD and from MVTec AD to VisA.
+Industrial anomaly inspection is severely hindered by the scarcity of real anomalous data. Zero-shot industrial anomaly generation addresses this by generating anomalies on specific products without requiring any of their real anomalous images. However, existing methods suffer from two critical limitations, i.e., inaccurate anomaly information acquisition and uncontrolled anomaly-product fusion. To overcome these challenges, we propose DeCo, which decouples the anomaly structure from its source product, and explicitly recouples it with the normal textures of the target product. During anomaly information acquisition, Dual-Routing Flow (DR-Flow) binds the texture-invariant anomaly structure to an abnormal token, while a parallel constraint, Product-Invariant Flow (PI-Flow), prevents the abnormal token from binding the source product. During anomaly-product fusion, we propose a hybrid injection to recouple the acquired anomaly structure with the target product, and Product Compatibility Correction (PCC) to compensate for the incompatibility between the acquired anomaly structure and the product. Extensive experiments demonstrate that DeCo establishes a new state-of-the-art. Training downstream detection models on our generated data yields massive pixel AP improvements of 5.1% on MVTec AD and 8.2% on VisA. 
 
 ![Training pipeline of DeCo](assets/pipeline.png)
 
@@ -71,9 +71,7 @@ python -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://downl
 python -m pip install -r requirement.txt
 ```
 
-The first command selects the CUDA 12.8 builds. The second pins the PyTorch and torchvision versions without specifying a CUDA build.
-
-The training scripts already use [configs/accelerater_config.yaml](configs/accelerater_config.yaml); a separate `accelerate config` step is not required. Use **Bash**, rather than `sh`, to launch the supplied shell scripts.
+Run the shell scripts with **Bash**. The training scripts load [configs/accelerater_config.yaml](configs/accelerater_config.yaml) directly.
 
 <a name="data-and-pretrained-models"></a>
 
@@ -126,11 +124,10 @@ data/
 
 DeCo extracts product foreground masks with the full [U²-Net](https://github.com/xuebinqin/U-2-Net) checkpoint referenced by [DualAnoDiff](https://github.com/yinyjin/DualAnoDiff). Place or link the weights at `model_hub/u2net/u2net.pth`.
 
-For the default cable → bottle experiment, extract foregrounds for the **target** bottle once, then prepare its conditional anomaly masks:
+For the default cable → bottle experiment, extract foregrounds for the **target** product, bottle. The [conditional mask step](#sh_prepare_masks) uses these foregrounds with the reference anomaly masks.
 
 ```bash
 bash scripts/extract_foregrounds.sh --products bottle
-bash scripts/prepare_masks.sh
 ```
 
 For a fresh run over an entire dataset, use the corresponding extraction command in place of the single-product example:
@@ -140,7 +137,7 @@ bash scripts/extract_foregrounds.sh                # MVTec AD
 DATASET=visa bash scripts/extract_foregrounds.sh
 ```
 
-The extractor reads `<dataset_root>/<product>/train/good/` and writes one PNG per normal training image. Pass `--device cpu` for CPU inference. Existing product directories are preserved. For a partial rerun, pass just the missing products with `--products`.
+The extractor reads `<dataset_root>/<product>/train/good/` and writes one PNG per normal training image. Pass `--device cpu` for CPU inference. If any requested product already has an output directory, the extractor stops before processing the batch. Use `--products` to select only the missing products.
 
 ```text
 data/foreground/
@@ -184,13 +181,13 @@ Both training and inference use `model_hub/stable-diffusion-3-medium-diffusers` 
 
 Train the P-LoRAs and then the reference A-LoRAs. Before inference, [extract target foregrounds](#product-foreground-masks) and use them to prepare conditional anomaly masks. Inference takes the trained adapters and the prepared image-mask pairs.
 
-The shared hyperparameters in `configs/deco.yaml` take precedence for the fields managed by that configuration. The shell scripts select product categories, paths, GPUs, and training steps. Edit these variables before launching an experiment. The public scripts use one GPU at a time and default to MVTec AD. Where applicable, the scripts include a commented VisA example. A-LoRA training uses MVTec references only.
+Set shared hyperparameters in [configs/deco.yaml](configs/deco.yaml) and select the products, paths, GPU, and training steps in the shell scripts. Each training or inference job uses one GPU. The default target dataset is MVTec AD. For VisA targets, use the VisA sections in the P-LoRA training and inference scripts with MVTec AD references.
 
 <a name="sh_train_product"></a>
 
 ### Train P-LoRA
 
-Train a [Product LoRA](models/deco_plora.py) on normal images:
+Train a [Product LoRA](models/deco_plora.py) on normal images. The default rank is 64.
 
 ```bash
 bash scripts/train_product.sh
@@ -216,7 +213,7 @@ outputs/checkpoints/<dataset>/<product>/product-checkpoint/
 
 ### Train A-LoRA
 
-After training the reference products' P-LoRAs, train their [Anomaly LoRAs](models/deco_alora.py):
+Train an [Anomaly LoRA](models/deco_alora.py) for each MVTec AD reference product. A-LoRA learns a dense update for each selected attention projection while the SD3 backbone and the reference P-LoRA stay frozen.
 
 ```bash
 bash scripts/train_anomaly.sh
@@ -231,7 +228,9 @@ The key arguments are:
 - `--max_train_steps`: `400 × N`, where `N` is the reference product's number of anomaly types.
 - `--checkpointing_steps`: The checkpoint saving interval.
 
-The training objective follows DR-Flow and PI-Flow:
+The reference product's entry in [mvtec.json](configs/prompts/mvtec.json) supplies the anomaly words. Training uses `training_anomalies` when available and otherwise uses `anomalies`. Inference always uses `anomalies`.
+
+The default objective combines DR-Flow and PI-Flow.
 
 $$
 \mathcal{L} = \mathcal{L}_{\mathrm{DR}} + 0.1\,\mathcal{L}_{\mathrm{PI}}.
@@ -268,7 +267,9 @@ The single-pair arguments are:
 - `--source_mask_dir`: The reference product's ground-truth anomaly masks.
 - `--output_dir`: The directory for prepared pairs and their manifest.
 
-The tool combines two masks of the same reference anomaly type and intersects their union with the target foreground. It iterates the first mask and randomly selects a different second mask when available. It does not use target anomaly images or similarity-based filtering.
+For each anomaly type, the script visits the reference masks in filename order. It pairs each mask with a different mask chosen at random from the same type, reusing the first mask if it is the only one available.
+
+For each union of two masks, the script checks up to 10 successive target foregrounds by default and saves the first nonempty intersection. The scan restarts for each anomaly type. The manifest lists unsuccessful matches under `rejected`.
 
 Prepared pairs are saved under `outputs/prepared_masks/<target_dataset>/<target_product>/mvtec/<reference_product>/`, with `manifest.json` recording the image-mask correspondence.
 
@@ -288,8 +289,10 @@ The key arguments are:
 - `--anomaly_lora_path`: The reference product's A-LoRA.
 - `--ref_data_dir`: The prepared image-mask directory containing `manifest.json`.
 - `--output_dir`: The directory to save generated results.
-- `--seed_start`: The starting per-image seed.
-- `--total_infer_num`: Optional image count for **one source-to-target task**. Omit it to use every prepared pair once.
+- `--seed_start` sets the first per-image seed for the initial diffusion noise. The VAE samples reference latents from PyTorch's global random number generator.
+- `--total_infer_num` sets the image count for **one source-to-target task**. By default, inference uses each prepared pair once in manifest order. A smaller count uses the first pairs, and a larger count cycles through the manifest.
+
+The default configuration uses 25 denoising steps and a guidance scale of 5.0. Inference downsamples each mask to the latent grid for blending and saves the pixel-space mask with the output. A small anomaly region can disappear during downsampling.
 
 For the cable → bottle example, train cable P-LoRA, cable A-LoRA, and bottle P-LoRA, then prepare cable → bottle pairs. For MVTec → VisA, use the VisA target P-LoRA with the MVTec reference A-LoRA.
 
@@ -309,7 +312,7 @@ python utils/generate_infer_sh.py --source_dataset mvtec --target_dataset visa -
 bash scripts/infer_shs/visa/candle/runall.sh
 ```
 
-The generator writes scripts only. Prepare every required pair directory and checkpoint before executing them.
+The first command writes the scripts and `sampling_plan.json`. The second runs all MVTec AD references for the VisA target `candle`. Prepare the corresponding input pairs and checkpoints before running `runall.sh`.
 
 <a name="downstream-segmentation-tasks"></a>
 
@@ -317,7 +320,7 @@ The generator writes scripts only. Prepare every required pair directory and che
 
 We use DeCo-generated images and masks to train a U-Net for downstream segmentation. The U-Net training and evaluation code is provided by [AnomalyDiffusion](https://github.com/sjtuplayer/anomalydiffusion). You can download the generated image-mask pairs and model checkpoints [here](https://huggingface.co/datasets/HUST-SLOW/DeCo).
 
-After inference, choose the command for your target dataset. The exporter reads `outputs/images/<dataset>/` and writes up to 1,000 randomly sampled triplets per target product to `outputs/unet/<dataset>/`. Each triplet contains the generated image, its mask and the original normal image.
+For each target product, the exporter pools inference results from `outputs/images/<dataset>/` and samples up to 1,000 triplets without replacement (default seed 42). It numbers them in draw order under `outputs/unet/<dataset>/`. Each triplet contains the generated image, its mask and the original normal image.
 
 ```bash
 bash scripts/prepare_unet_dataset.sh                     # MVTec AD

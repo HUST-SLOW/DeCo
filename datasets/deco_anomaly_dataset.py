@@ -65,14 +65,12 @@ class DeCoAnomalyDataset(Dataset):
                         raise ValueError(f"Image/mask dimensions differ: {path} and {mask_path}")
                     for _ in range(repeats):
                         image = resize(image_source)
-                        # Preserve the released A trainer's native GT mask size
-                        # and mode. Only the image is resized/cropped here; the
-                        # loss resizes the mask directly to latent resolution.
-                        # This is separate from inference mask preparation.
+                        # The loss resizes the full mask to the latent grid. Cropping a
+                        # non-square image here can shift its alignment with the mask.
                         mask = mask_source
                         if random_flip and random.random() < 0.5:
-                            # Even p=1 transforms consume a Torch RNG draw per
-                            # call. Keep both calls to match the original stream.
+                            # Both flip calls use the same direction and each draws
+                            # once from the PyTorch RNG, even with p=1.
                             flip = horizontal_flip if random.random() < 0.5 else vertical_flip
                             image, mask = flip(image), flip(mask)
                         if center_crop:
@@ -87,11 +85,11 @@ class DeCoAnomalyDataset(Dataset):
             raise ValueError(f"No anomaly images found in {instance_data_root}")
 
     def _source_pairs(self, folder):
-        """Keep the original A trainer's sample count, order and mask selection.
+        """Pair each anomaly image with its ground-truth mask in numeric order.
 
-        The source counts directory entries, then opens 000.png, 001.png, ...
-        with their *_mask.png files. Do not silently filter extra entries or
-        substitute a different mask: either can change the training samples.
+        The number of directory entries determines the sample count. Image
+        filenames must run consecutively from 000.png, with a corresponding
+        <stem>_mask.png in the ground-truth directory for each image.
         """
         count = len(list(folder.iterdir()))
         for index in range(count):

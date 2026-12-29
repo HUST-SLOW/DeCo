@@ -1,12 +1,12 @@
-"""Create complete, editable inference experiments following scripts/infer.sh.
+"""Generate inference scripts and a sampling plan for selected product pairs.
 
-Without --output_dir this tool only prints the planned source-to-target jobs.
-With --output_dir it writes each pair's run.sh, one runall.sh per target,
-and sampling_plan.json. By default every prepared pair is generated once,
-in manifest order; image counts are only known when those pairs are loaded.
-The generated scripts run examples/DeCo_infer.py directly; no job is executed.
-An alternate catalog directory can select a subset of runtime products, but
-cannot override their prompts or anomaly mappings in configs/prompts.
+By default, print the plan and commands. With --output_dir, write a run.sh
+for each pair, a runall.sh for each target and a shared sampling_plan.json.
+Each run.sh calls examples/DeCo_infer.py. The default image count comes
+from the prepared pairs at inference time.
+
+An alternate catalog can select a subset of products. Inference reads
+their prompts and anomaly mappings from configs/prompts.
 """
 
 import argparse
@@ -74,11 +74,11 @@ def _validate_runtime_products(dataset, entries, selected, catalog_dir):
 def build_jobs(source_dataset="mvtec", target_dataset="mvtec", source_products=None,
                target_products=None, catalog_dir=None, config="configs/deco.yaml",
                seed_start=0, total_infer_num=None):
-    """Resolve product pairs into explicit Python commands, without writing files.
+    """Build an inference command for each selected source and target pair.
 
-    total_infer_num counts images for an entire source-to-target task, across
-    its anomaly types. Omitted means every prepared pair once in manifest order.
-    An explicit total uses the same order and cycles only if more images are requested.
+    Each task uses all prepared pairs in manifest order by default.
+    total_infer_num sets a single count across anomaly types. Inference
+    stops at that count and cycles through the manifest if necessary.
     """
     if source_dataset not in SOURCE_DATASETS or target_dataset not in TARGET_DATASETS:
         raise ValueError("Source dataset must be mvtec and target dataset must be mvtec or visa")
@@ -129,7 +129,7 @@ def build_jobs(source_dataset="mvtec", target_dataset="mvtec", source_products=N
 
 
 def build_sampling_plan(jobs):
-    """Record task identities and unknown counts without imposing target totals."""
+    """Group jobs by target product and sum image counts when all source counts are known."""
     grouped = defaultdict(list)
     for job in jobs:
         grouped[(job["target_dataset"], job["target_product"])].append(job)

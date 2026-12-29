@@ -3,9 +3,13 @@
     python utils/metrics/metrics_lpips.py
     python utils/metrics/metrics_lpips.py --input_root outputs/unet/visa --gpus 0 1
 
-Each product forms one cluster of up to 800 generated images. Read images
-in numeric ID order without resampling or using real images as cluster centers.
-The export order determines which images enter the cluster.
+Each product forms one cluster of generated images. Numeric filename order
+determines membership. The script takes the first 800 images per product
+or all images if fewer are available.
+
+Images are resized to 256 × 256. The product score is the mean VGG LPIPS
+over all unordered pairs in the cluster. The final mean gives each product
+equal weight.
 """
 
 import argparse
@@ -59,7 +63,7 @@ def collect_products(root):
             if recorded != sorted("image/" + path.name for path in paths):
                 raise ValueError(f"Generated images disagree with the manifest for {product}")
 
-        # For a full export this selects 0000.png through 0799.png.
+        # The first 800 IDs in a standard export are 0000 through 0799.
         paths.sort(key=lambda path: (int(path.stem), path.name))
         cluster = paths[:CLUSTER_LIMIT]
         jobs[product] = cluster
@@ -82,7 +86,7 @@ def assign_products(jobs, gpus):
 
 
 def compute_diversity(paths, metric, device, resolution, batch_size, position=0):
-    """Average VGG LPIPS over all unordered pairs in one product cluster."""
+    """Average VGG LPIPS over all unordered pairs, returning 0.0 for fewer than two images."""
     if len(paths) < 2:
         return 0.0
 
@@ -136,7 +140,7 @@ def write_result(directory, product, score):
 
 
 def summarize(directory, products):
-    """Give each product the same weight in the final mean."""
+    """Average the per-product scores stored to six decimal places in the CSV files."""
     scores = []
     for product in products:
         with (directory / f"result_{product}.csv").open(encoding="utf-8", newline="") as stream:

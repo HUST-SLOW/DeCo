@@ -39,7 +39,7 @@ def get_args(argv=None):
     parser.add_argument("--dry_run", action="store_true", help="Print resolved arguments without loading models or writing files.")
     parser.add_argument("--overwrite", action="store_true", help="Allow a fresh run in an existing adapter output directory.")
 
-    # Advanced settings not owned by the YAML configuration.
+    # Additional A-LoRA training options.
     parser.add_argument("--revision", default=None)
     parser.add_argument("--variant", default=None)
     parser.add_argument("--lora_layers", default=None, help="Reserved; omit this option. DeCo requires the full attention projection set.")

@@ -19,13 +19,11 @@ def natural_sort_key(value):
 
 
 def build_export_plan(args):
-    """Validate selected source products for one target, without writing files.
+    """Collect candidate triplets from one or more manifests for the same target.
 
-    Supply either input_dir or input_dirs. All source manifests must describe
-    the same target dataset/product. Files are numbered globally in the supplied
-    directory order and manifest sample order by default. natural_order instead
-    sorts each source by anomaly name and natural image filename. Provenance
-    records retain the original source identity and sample id.
+    Candidates follow the input directory and manifest order. With natural_order,
+    each source is sorted by anomaly and image filename. The UNet exporter
+    samples from these candidates before assigning output IDs.
     """
     single = option(args, "input_dir")
     multiple = option(args, "input_dirs")
@@ -93,7 +91,7 @@ def build_export_plan(args):
 
 
 def write_export_plan(plan):
-    """Copy an already validated target export; file bytes are unchanged."""
+    """Number triplets in plan order, copy the files and record their source IDs."""
     destination = plan['destination']
     prepare_output(destination, plan['overwrite'])
     result = plan['manifest']

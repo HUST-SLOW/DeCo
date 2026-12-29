@@ -70,7 +70,7 @@ class DeCoInfer:
         if steps <= 0 or not 0 <= pcc_steps <= steps:
             raise ValueError("num_inference_steps must be positive and pcc_steps must lie between 0 and num_inference_steps")
 
-        # Import expensive dependencies only after all input contracts are checked.
+        # Load SD3 after checking the pair manifest and sampling settings.
         import torch
         from torchvision.transforms.functional import pil_to_tensor
         from models.modules._deco_pipeline import DeCoPipeline
@@ -112,6 +112,7 @@ class DeCoInfer:
                 prompts = [f"a {anomaly_prompts[item['anomaly']]} on {product_words}" for item in items]
                 images = torch.stack([pil_to_tensor(item["image"]).float().div(127.5).sub(1) for item in items]).to(device=device, dtype=dtype)
                 masks = torch.stack([pil_to_tensor(item["mask"]).float().div(255) for item in items]).to(device=device, dtype=dtype)
+                # Each image has its own diffusion noise seed. The VAE uses the global RNG.
                 seeds = [seed + start + i for i in range(len(items))]
                 generators = [torch.Generator(device=device).manual_seed(value) for value in seeds]
                 generated = pipe(prompt=prompts, negative_prompt=[product_prompt] * len(items),
@@ -130,6 +131,7 @@ class DeCoInfer:
                     for relative in paths.values():
                         (output / relative).parent.mkdir(parents=True, exist_ok=True)
                     image.save(output / paths["image"])
+                    # The exported mask is the pixel-space input. Blending uses its latent-grid version.
                     item["mask"].save(output / paths["mask"])
                     item["image"].save(output / paths["ori_image"])
                     manifest["samples"].append({"id": sample_id, "anomaly": anomaly, **paths,

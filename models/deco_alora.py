@@ -178,7 +178,7 @@ class DeCoAnomaly:
         self.mode_scale = args.mode_scale
         self.loss3_weight = args.loss3_weight
 
-        # Training steps and optional prior preservation.
+        # Training schedule and checkpoints.
         self.max_train_steps = args.max_train_steps
         self.checkpointing_steps = args.checkpointing_steps
         self.resume_from_checkpoint = args.resume_from_checkpoint
@@ -212,7 +212,7 @@ class DeCoAnomaly:
                 os.makedirs(self.output_dir, exist_ok=True)
         tokenizer_one = CLIPTokenizer.from_pretrained(self.pretrained_model_name_or_path, subfolder='tokenizer', revision=self.revision)
         tokenizer_two = CLIPTokenizer.from_pretrained(self.pretrained_model_name_or_path, subfolder='tokenizer_2', revision=self.revision)
-        # Preserve the original loading call and the checkpoint tokenizer settings.
+        # Load the T5 tokenizer with the settings stored in the SD3 checkpoint.
         tokenizer_three = T5TokenizerFast.from_pretrained(
             self.pretrained_model_name_or_path, subfolder='tokenizer_3', revision=self.revision,
         )
@@ -395,8 +395,7 @@ class DeCoAnomaly:
             if global_step >= self.max_train_steps:
                 break
             transformer.train()
-            # The source resumes from the beginning of first_epoch; it does not
-            # skip batches within that epoch. Keep the same sample/RNG sequence.
+            # Resume at the first batch of the epoch computed from global_step.
             for (step, batch) in enumerate(train_dataloader):
                 with accelerator.accumulate(transformer):
                     # 1. Encode the joint prompt for DR-Flow and the two single-concept prompts for PI-Flow.
@@ -443,6 +442,8 @@ class DeCoAnomaly:
                     mask = mask.clone()
                     mask = mask.to(model_input.device)
                     mask = F.interpolate(mask, size=(model_pred.shape[-1], model_pred.shape[-1]), mode='bilinear', align_corners=False)
+                    # Both losses average over nonzero mask positions. An empty
+                    # selection gives NaN for both DR-Flow and PI-Flow.
                     ground_truth = mask.repeat(1, model_pred.shape[1], 1, 1).bool()
                     pred_masked = model_pred[ground_truth]
                     target_masked = target[ground_truth]
@@ -458,7 +459,6 @@ class DeCoAnomaly:
                     residual_target = v_target - product_model_pred.detach()
                     anomaly_sel = anomaly_model_pred.permute(0, 2, 3, 1)[ground_truth]
                     residual_sel = residual_target.permute(0, 2, 3, 1)[ground_truth]
-                    # Empty selections retain the source behavior (NaN), not zero loss.
                     pi_loss = F.mse_loss(anomaly_sel, residual_sel)
 
                     # 8. Backpropagate the joint loss. Update A-LoRA when gradient accumulation completes.

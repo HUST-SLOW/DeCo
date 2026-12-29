@@ -13,7 +13,7 @@ from utils.load_config import DATASET_DIRS, TARGET_DATASETS, project_path, read_
 
 
 def image_tensor(path):
-    """Inference path of SalObjDataset, RescaleT(320) and ToTensorLab(flag=0)."""
+    """Prepare a normalized 320 × 320 RGB tensor for U²-Net."""
     import numpy as np
     import torch
     from skimage import io, transform
@@ -29,7 +29,7 @@ def image_tensor(path):
         raise ValueError(f"Cannot normalize an entirely black image: {path}")
     image = image / maximum
     if image.shape[2] == 1:
-        # The original grayscale branch applies the first channel's statistics to all three.
+        # Normalize grayscale values with the first channel's statistics, then repeat across RGB.
         image = np.repeat((image - 0.485) / 0.229, 3, axis=2)
     else:
         image = (image - np.array([0.485, 0.456, 0.406])) / np.array([0.229, 0.224, 0.225])
@@ -75,8 +75,8 @@ def main(argv=None):
             parser.error(f"{product}/train/good must contain images with unique filename stems")
         if (output / product).exists():
             parser.error(f"Foreground directory already exists: {output / product}. Reuse it or choose a fresh output root.")
-        # The consumer checks exact stems first. Use exact names when a normal
-        # image already has the name that another image's mask would receive.
+        # A stem such as 000_mask can also name a normal image. In that case,
+        # use the image stems directly for every mask in this product.
         suffix = ".png" if any(stem + "_mask" in stems for stem in stems) else "_mask.png"
         jobs[product] = (paths, suffix)
 
@@ -92,7 +92,7 @@ def main(argv=None):
     with torch.inference_mode():
         for product, (paths, suffix) in jobs.items():
             destination = output / product
-            # Publish the whole product together so a failed run cannot leave a partial mask set.
+            # Move the product directory into place once all foregrounds are ready.
             with TemporaryDirectory(dir=output) as temporary:
                 stage = Path(temporary) / product
                 stage.mkdir()

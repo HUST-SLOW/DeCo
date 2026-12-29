@@ -40,12 +40,11 @@ def _normal_foreground_pairs(normal_dir, foreground_dir):
 
 
 def prepare_masks(args):
-    """Write two-mask unions intersected with product foregrounds.
+    """Pair target images from train/good with masks from the reference ground_truth.
 
-    ``target_data_dir`` points directly at ``train/good``; ``source_mask_dir``
-    points at the source product's ``ground_truth`` directory. ``output_dir``
-    already includes target dataset/product and source dataset/product.
-    Returns the complete manifest, also written to ``output_dir/manifest.json``.
+    Visit the first mask of each pair in filename order. Draw the second
+    from the other masks of that type, or reuse the only available mask.
+    Record accepted pairs and failed foreground matches in manifest.json.
     """
     from PIL import Image, ImageChops
 
@@ -106,7 +105,7 @@ def prepare_masks(args):
             union = ImageChops.lighter(binary(first), binary(second))
             selected = None
             tries = 0
-            # Preserve the original forward-only cursor, with explicit stem pairs.
+            # Continue from the last attempt. Each anomaly type starts a new scan.
             while fg_idx < len(normal_pairs) and tries < max_skip:
                 normal_path, foreground_path = normal_pairs[fg_idx]
                 intersection = ImageChops.multiply(union, binary(foreground_path))
