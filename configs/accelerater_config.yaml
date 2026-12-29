@@ -1,0 +1,12 @@
+compute_environment: LOCAL_MACHINE
+distributed_type: 'NO'
+mixed_precision: fp16
+num_machines: 1
+num_processes: 1
+machine_rank: 0
+# Keep the CUDA_VISIBLE_DEVICES selection made in each experiment script.
+gpu_ids: all
+main_training_function: main
+use_cpu: false
+rdzv_backend: static
+same_network: true
