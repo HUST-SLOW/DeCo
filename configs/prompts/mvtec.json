@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "dataset": "mvtec",
+  "products": {
+    "bottle": {
+      "prompt": "bottle",
+      "anomalies": {
+        "broken_large": "broken",
+        "broken_small": "crack",
+        "contamination": "contamination"
+      }
+    },
+    "cable": {
+      "prompt": "cable",
+      "anomalies": {
+        "bent_wire": "bent",
+        "cable_swap": "swap",
+        "combined": "combined",
+        "cut_inner_insulation": "crack",
+        "cut_outer_insulation": "cut",
+        "missing_cable": "missing",
+        "missing_wire": "missing",
+        "poke_insulation": "poke"
+      }
+    },
+    "capsule": {
+      "prompt": "capsule",
+      "anomalies": {
+        "crack": "crack",
+        "faulty_imprint": "imprint",
+        "poke": "poke",
+        "scratch": "scratch",
+        "squeeze": "squeeze"
+      }
+    },
+    "carpet": {
+      "prompt": "carpet",
+      "anomalies": {
+        "color": "color",
+        "cut": "cut",
+        "hole": "hole",
+        "metal_contamination": "metal",
+        "thread": "thread"
+      }
+    },
+    "grid": {
+      "prompt": "grid",
+      "training_anomalies": {
+        "bent": "bent",
+        "broken": "broken",
+        "glue": "glue",
+        "metal_contamination": "metaln",
+        "thread": "thread"
+      },
+      "anomalies": {
+        "bent": "bent",
+        "broken": "broken",
+        "glue": "glue",
+        "metal_contamination": "metal",
+        "thread": "thread"
+      }
+    },
+    "hazelnut": {
+      "prompt": "hazelnut",
+      "anomalies": {
+        "crack": "crack",
+        "cut": "cut",
+        "hole": "hole",
+        "print": "print"
+      }
+    },
+    "leather": {
+      "prompt": "leather",
+      "anomalies": {
+        "color": "color",
+        "cut": "cut",
+        "fold": "fold",
+        "glue": "glue",
+        "poke": "poke"
+      }
+    },
+    "metal_nut": {
+      "prompt": "metal_nut",
+      "anomalies": {
+        "bent": "bent",
+        "color": "color",
+        "flip": "flip",
+        "scratch": "scratch"
+      }
+    },
+    "pill": {
+      "prompt": "pill",
+      "anomalies": {
+        "color": "color",
+        "combined": "combined",
+        "contamination": "contamination",
+        "crack": "crack",
+        "faulty_imprint": "imprint",
+        "pill_type": "type",
+        "scratch": "scratch"
+      }
+    },
+    "screw": {
+      "prompt": "screw",
+      "anomalies": {
+        "manipulated_front": "manipulated",
+        "scratch_head": "scratch",
+        "scratch_neck": "scratch",
+        "thread_side": "thread",
+        "thread_top": "thread"
+      }
+    },
+    "tile": {
+      "prompt": "tile",
+      "anomalies": {
+        "crack": "crack",
+        "glue_strip": "glue",
+        "gray_stroke": "stroke",
+        "oil": "oil",
+        "rough": "rough"
+      }
+    },
+    "toothbrush": {
+      "prompt": "toothbrush",
+      "training_anomalies": {
+        "defective": "defect"
+      },
+      "anomalies": {
+        "defective": "defective"
+      }
+    },
+    "transistor": {
+      "prompt": "transistor",
+      "training_anomalies": {
+        "bent_lead": "bent",
+        "cut_lead": "cut",
+        "damaged_case": "damaged",
+        "misplaced": "place"
+      },
+      "anomalies": {
+        "bent_lead": "bent",
+        "cut_lead": "cut",
+        "damaged_case": "damaged",
+        "misplaced": "misplaced"
+      }
+    },
+    "wood": {
+      "prompt": "wood",
+      "anomalies": {
+        "color": "color",
+        "combined": "combined",
+        "hole": "hole",
+        "liquid": "liquid",
+        "scratch": "scratch"
+      }
+    },
+    "zipper": {
+      "prompt": "zipper",
+      "anomalies": {
+        "broken_teeth": "broken",
+        "combined": "combined",
+        "fabric_border": "fabric",
+        "fabric_interior": "fabric",
+        "rough": "rough",
+        "split_teeth": "split",
+        "squeezed_teeth": "squeezed"
+      }
+    }
+  }
+}

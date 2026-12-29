@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "dataset": "visa",
+  "products": {
+    "candle": {
+      "prompt": "candle",
+      "anomalies": {
+        "chunk_of_wax_missing": "missing",
+        "combined": "combined",
+        "damaged_corner_of_packaging": "damage",
+        "different_colour_spot": "discoloration",
+        "extra_wax_in_candle": "excess",
+        "foreign_particals_on_candle": "contam",
+        "wax_melded_out_of_the_candle": "excesswax",
+        "weird_candle_wick": "wick"
+      }
+    },
+    "capsules": {
+      "prompt": "capsules",
+      "anomalies": {
+        "bubble": "bubble",
+        "combined": "combined"
+      }
+    },
+    "cashew": {
+      "prompt": "cashew",
+      "anomalies": {
+        "burnt": "burnt",
+        "combined": "combined",
+        "corner_or_edge_breakage": "edgebreak",
+        "different_colour_spot": "discoloration",
+        "middle_breakage": "midbreak",
+        "same_colour_spot": "samecolor",
+        "small_holes": "hole",
+        "small_scratches": "scratch",
+        "stuck_together": "stuck"
+      }
+    },
+    "chewinggum": {
+      "prompt": "chewinggum",
+      "anomalies": {
+        "chunk_of_gum_missing": "missing",
+        "combined": "combined",
+        "corner_missing": "damage",
+        "scratches": "scratch",
+        "similar_colour_spot": "spot"
+      }
+    },
+    "fryum": {
+      "prompt": "fryum",
+      "anomalies": {
+        "burnt": "burnt",
+        "combined": "combined",
+        "corner_or_edge_breakage": "edgebreak",
+        "different_colour_spot": "discoloration",
+        "fryum_stuck_together": "stuck",
+        "middle_breakage": "midbreak",
+        "similar_colour_spot": "spot",
+        "small_scratches": "scratch"
+      }
+    },
+    "macaroni1": {
+      "prompt": "macaroni1",
+      "anomalies": {
+        "chip_around_edge_and_corner": "chip",
+        "combined": "combined",
+        "different_colour_spot": "discoloration",
+        "similar_colour_spot": "spot",
+        "small_cracks": "crack",
+        "small_scratches": "scratch"
+      }
+    },
+    "macaroni2": {
+      "prompt": "macaroni2",
+      "anomalies": {
+        "breakage_down_the_middle": "midbreak",
+        "color_spot_similar_to_the_object": "combined",
+        "combined": "mark",
+        "different_color_spot": "discoloration",
+        "small_chip_around_edge": "chip",
+        "small_cracks": "crack",
+        "small_scratches": "scratch"
+      }
+    },
+    "pcb1": {
+      "prompt": "pcb1",
+      "anomalies": {
+        "bent": "bent",
+        "combined": "combined",
+        "melt": "melt",
+        "missing": "missing",
+        "scratch": "scratch"
+      }
+    },
+    "pcb2": {
+      "prompt": "pcb2",
+      "anomalies": {
+        "bent": "bent",
+        "combined": "combined",
+        "melt": "melt",
+        "missing": "missing",
+        "scratch": "scratch"
+      }
+    },
+    "pcb3": {
+      "prompt": "pcb3",
+      "anomalies": {
+        "bent": "bent",
+        "combined": "combined",
+        "melt": "melt",
+        "missing": "missing",
+        "scratch": "scratch"
+      }
+    },
+    "pcb4": {
+      "prompt": "pcb4",
+      "anomalies": {
+        "burnt": "burnt",
+        "combined": "combined",
+        "damage": "damage",
+        "extra": "extra",
+        "missing": "missing",
+        "scratch": "scratch",
+        "wrong_place": "misplaced"
+      }
+    },
+    "pipe_fryum": {
+      "prompt": "pipe_fryum",
+      "anomalies": {
+        "burnt": "burnt",
+        "combined": "combined",
+        "corner_and_edge_breakage": "edgebreak",
+        "different_colour_spot": "discoloration",
+        "similar_colour_spot": "spot",
+        "small_scratches": "scratch",
+        "stuck_together": "stuck"
+      }
+    }
+  }
+}
+
