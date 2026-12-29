@@ -230,12 +230,6 @@ The key arguments are:
 
 The reference product's entry in [mvtec.json](configs/prompts/mvtec.json) supplies the anomaly words. Training uses `training_anomalies` when available and otherwise uses `anomalies`. Inference always uses `anomalies`.
 
-The default objective combines DR-Flow and PI-Flow.
-
-$$
-\mathcal{L} = \mathcal{L}_{\mathrm{DR}} + 0.1\,\mathcal{L}_{\mathrm{PI}}.
-$$
-
 A-LoRAs are saved to `outputs/checkpoints/mvtec/<reference_product>/anomaly-checkpoint/`. For example, bottle has three anomaly types and is trained for 1,200 steps.
 
 <a name="sh_prepare_masks"></a>
